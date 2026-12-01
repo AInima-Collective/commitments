@@ -153,16 +153,24 @@ storage-slot test.
 
 `exitingCover` is the part of `activeCover` whose members have asked to leave: the sum of
 `effCover_i` over members whose `unbondRequestedAt` is non-zero, lapsed or not (INV-P11). Those
-members are still slashable and still earn premium, so they stay in `activeCover`; a consumer that
-sizes exposure against the mutual's cover reads `activeCover − exitingCover`, the cover that has
-not asked to leave, and stops counting a member's cover the moment its exit is requested.
+members are still slashable and still earn premium, so they stay in `activeCover`; a consumer
+stops counting a member's cover the moment its exit is requested by subtracting `exitingCover`.
 
-Both aggregates shrink when each member is settled (`settleMemberLoss` / `settleMembers`), not
-when a loss executes, so right after `executeMutualLoss` the difference still counts cover the loss
-has already consumed. A consumer sizing exposure from it MUST treat it as an upper bound: zero when
-the mutual is `terminal` or `exhausted`; otherwise above the deliverable cover by the losses its
-members have not yet settled (`pendingMemberLoss`), and exact only once every member is settled at
-the current `cumulativeLoss`. A loss proposal still in its challenge window is a pending reduction.
+Neither aggregate is what a further loss can take. That is the clamp `executeMutualLoss` applies,
+`headroom = (LAMBDA_ONE − cumulativeLoss) × totalShares / LAMBDA_ONE`: a loss raises Lambda by
+at most `LAMBDA_ONE − cumulativeLoss`, and each member owes `E_i` times the rise. It moves the
+moment a loss executes and needs no settling; a consumer reads it as zero once the mutual is
+`terminal` or `exhausted`. `activeCover` can sit above it in two ways. It shrinks only as each
+member is settled (`settleMemberLoss` / `settleMembers`), so it still counts losses not yet
+settled (`pendingMemberLoss`). And a member that joins after a loss carries `effCover_i = E_i`
+while only `E_i × (LAMBDA_ONE − cumulativeLoss) / LAMBDA_ONE` of it is open to a further loss,
+settled or not. For example: A joins with 100, a loss of 50 executes (Lambda = 0.5), B joins
+with 100. Once both are settled `activeCover` is 150, but a further loss applies at most 100, 50
+from each.
+
+A consumer sizing exposure net of requested exits reads `headroom − exitingCover`, floored at
+zero. It is a lower bound: an exiting member's `effCover_i` is at least what a further loss can
+still take from it. A loss proposal still in its challenge window is a pending reduction.
 
 ### 1.2 `Membership`
 
@@ -671,14 +679,14 @@ member commitment while the mutual still expects its `E_i`, and add a negative t
 A mutual carries an optional **premium (reward) side** alongside the loss index: a policyholder
 streams numeraire to the members that are actively bearing cover, priced entirely off-chain. It
 is a second MasterChef-style accumulator, `Pi` (`premiumPerShareStored`, `PI_ONE = 1e27`-scaled),
-whose denominator is **`activeCover`**, the live deliverable cover — *not* `totalShares`. The two
-indices are identical in pull-accumulator shape and disjoint in denominator: `Lambda` rebases
+whose denominator is **`activeCover`**, the members' remaining liability — *not* `totalShares`.
+The two indices are identical in pull-accumulator shape and disjoint in denominator: `Lambda` rebases
 attribution over `totalShares`; `Pi` distributes premium over `activeCover`. A mutual that never
 funds premium keeps `rewardRate == 0` and every premium field zero, so the premium machinery is a
 byte-for-byte no-op on the pure-loss path (short-circuited in `_pokePremium`).
 
 `activeCover` is maintained exactly: `activeCover == totalShares − settledTotal == Σ effCover_i`
-(INV-P9). A member's `effCover_i` is its *remaining* deliverable liability `E_i − settledUnits`
+(INV-P9). A member's `effCover_i` is its *remaining* liability `E_i − settledUnits`
 (its `creditedValue` less what it has settled), so a loss settle shrinks the premium denominator by the same
 delta it shrinks the member's cover. Every mutation of `activeCover` or `Pi` is preceded by a poke
 (`_pokePremium`, INV-P8), which advances `Pi` to `min(now, periodFinish)`, carries sub-`1e27` dust

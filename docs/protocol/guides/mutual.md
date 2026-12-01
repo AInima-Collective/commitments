@@ -20,7 +20,7 @@ indices do all the work:
   Because the denominator (`totalShares`) never moves on a loss, the bump is O(1)
   and no member is ever asked for more than the units they froze at join.
 - **Π (premium index)** — a Synthetix-style per-share accumulator streaming
-  premium to members in proportion to their live, deliverable cover.
+  premium to members in proportion to their live cover.
 
 ## The cast
 
@@ -125,7 +125,7 @@ manager.fundMutualPremium(mutualId, premiumAmount, 180 days);
 ```
 
 Premium accrues continuously to each member in proportion to their **live
-deliverable cover** (their remaining, still-backed liability). A member banks and
+cover** (their remaining, still-backed liability). A member banks and
 withdraws their accrued premium to their free balance at any time:
 
 ```solidity
@@ -213,16 +213,20 @@ is pending, so a request can lapse while a loss is pending.
 - **Several liability.** `totalShares` (the Λ denominator) changes only on
   join/release, never on loss — so one member's settlement never dilutes another,
   and the loss bump is a single storage write.
-- **`activeCover`** tracks live deliverable cover and shrinks as members settle or
-  exit; it's the Π denominator, and `activeCover == totalShares − settledTotal`
-  holds as an invariant.
+- **`activeCover`** tracks the members' remaining liability and shrinks as
+  members settle or exit; it's the Π denominator, and
+  `activeCover == totalShares − settledTotal` holds as an invariant.
 - **`exitingCover`** is the part of `activeCover` whose members have an exit
   request on record (counted from the request until release or the lapse is
   cleared), so `activeCover − exitingCover` is the cover that has not asked to
-  leave. Both shrink when members settle, not when a loss executes: right after
-  `executeMutualLoss` the difference is an upper bound, to be read as zero on a
-  `terminal` or `exhausted` mutual and otherwise above the deliverable cover by
-  the members' unsettled losses (`pendingMemberLoss`).
+  leave.
+- **What a further loss can take** is `(1 − Λ) × totalShares`, the clamp
+  `executeMutualLoss` applies, read as zero on a `terminal` or `exhausted` mutual.
+  `activeCover` can sit above it: it shrinks only as members settle, and a
+  member who joins after a loss counts in full though it can lose only its
+  `E_i × (1 − Λ)`. Sizing exposure net of requested exits, read
+  `(1 − Λ) × totalShares − exitingCover`, floored at zero; it is a lower bound
+  (the draft, §1.1).
 - **One token.** Members back in the numeraire and each member's weight is its
   own `E_i`, so no oracle is read anywhere.
 - **Windows.** `MUTUAL_MIN_CHALLENGE_WINDOW` is 2 days (stricter than the 1-day

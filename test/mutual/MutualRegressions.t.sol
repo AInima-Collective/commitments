@@ -245,6 +245,28 @@ contract MutualRegressionsTest is MutualE2ETest {
         manager.fundMutualPremium(gid, 1e18, 30 days);
     }
 
+    /// A member who joins after a loss carries full `effCover` but can lose only `E × (1 − Lambda)`,
+    /// so `activeCover` stays above what a further loss can take even with every member settled.
+    /// The most a further loss takes is the clamp, `(1 − Lambda) × totalShares` (the draft, §1.1).
+    function test_postLossJoinerKeepsActiveCoverAboveLossHeadroom() public {
+        uint256 gid = _registerMutual();
+        uint256 a = _join(gid, u1, 100e18);
+        _proposeAndExecute(gid, 50e18); // Lambda = 0.5
+        uint256 b = _join(gid, u2, 100e18);
+        manager.settleMemberLoss(a);
+
+        ICM.Mutual memory g = manager.getMutual(gid);
+        assertEq(g.activeCover, 150e18, "every member settled: activeCover 150");
+        assertEq(((1e18 - g.cumulativeLoss) * g.totalShares) / 1e18, 100e18, "a further loss can take 100");
+
+        _proposeAndExecute(gid, 150e18);
+        manager.settleMemberLoss(a);
+        manager.settleMemberLoss(b);
+        assertEq(manager.getMembership(a).settledUnits, 100e18, "A: 50 + 50");
+        assertEq(manager.getMembership(b).settledUnits, 50e18, "B: 50 of its 100");
+        assertTrue(manager.getMutual(gid).exhausted, "the clamp applied 100 of the 150 declared");
+    }
+
     // ---- Settle pokes ----
 
     /// Settling a member pokes the index first, so the interval before the loss is paid on
